@@ -546,8 +546,9 @@
         // Bots that fill the hidden field get a quiet "success" and no email copy.
         if (isBot) { done(); return; }
 
-        // Backup copy to the owner's inbox, sent every time.
-        var copy = sendInquiryCopy(v, place, portal);
+        // Backup copy to the owner's inbox. Skipped on 400 (the family fixes the
+        // form and resubmits), so one lead never arrives as two emails.
+        var copy = res.status === 400 ? null : sendInquiryCopy(v, place, portal);
 
         if (saved) {
           track('llc_callback_submit', { form: 'restoration_inquiry', funeral_home: place.name, place_type: place.type, saved_in_portal: 'yes' });
