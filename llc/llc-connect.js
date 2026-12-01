@@ -1,8 +1,10 @@
 /*!
- * Lasting Legacy Cleaners - Connect layer  v1.1.0
+ * Lasting Legacy Cleaners - Connect layer  v1.2.0
  * - Sitewide "Call 317-970-3904" top bar + floating/sticky call dock
  * - Funeral Home and Cemetery ZIP Locator (calls /api/llc-funeral-homes, a Vercel function)
- *   Each result has "Send an Inquiry", which posts to Formspree with that place prefilled
+ *   Each result has "Send an Inquiry". That form posts JSON to /api/inquiries (the portal API),
+ *   then sends a backup copy to Formspree so the owner gets every lead by email.
+ *   The family's phone and email stay private; the funeral home or cemetery only sees their name.
  * - "Request a Call Back" form posted to Formspree (AJAX, no page reload)
  * - Takes over the existing Elementor "Memorial Service Request" form so it posts to
  *   Formspree instead of WordPress admin-ajax.php (which does not exist on Vercel)
@@ -25,6 +27,7 @@
     phoneTel: '+13179703904',
     formspree: 'https://formspree.io/f/mdeanrnv',
     api: '/api/llc-funeral-homes',
+    inquiryApi: '/api/inquiries',
     termsUrl: '/terms-conditions/',
     privacyUrl: '/privacy-policy/',
     showTopbar: true,
@@ -298,6 +301,288 @@
     });
   }
 
+  /* ------------------------------------------------ Place inquiry (portal) */
+  // "Send an Inquiry" on a locator result. Posts JSON to /api/inquiries, then always sends a
+  // backup copy to Formspree in the background, because portal email is not switched on yet.
+  var INQ_FIELDS = ['firstName', 'lastName', 'email', 'phone', 'nameOnMemorial', 'message', 'consent'];
+  var INQ_FIELD_ALIASES = {
+    first_name: 'firstName', firstname: 'firstName', last_name: 'lastName', lastname: 'lastName',
+    name_on_memorial: 'nameOnMemorial', memorialname: 'nameOnMemorial', memorial_name: 'nameOnMemorial'
+  };
+  var INQ_REQUIRED_MSG = {
+    firstName: 'Please enter your first name.',
+    lastName: 'Please enter your last name.',
+    email: 'Please enter a valid email address.',
+    phone: 'Please enter a 10 digit phone number.',
+    consent: 'Please check this box so we can help you.'
+  };
+
+  function placeType(raw) {
+    var s = String(raw || '').toLowerCase();
+    if (s.indexOf('cemetery') !== -1) return 'cemetery';
+    if (s.indexOf('funeral') !== -1) return 'funeral_home';
+    return 'other';
+  }
+
+  function placeFromResult(p) {
+    p = p || {};
+    return {
+      name: p.name || '',
+      placeId: p.id || p.placeId || '',
+      address: p.address || '',
+      phone: p.phone || '',
+      type: placeType(p.kind || p.type || p.kindLabel),
+      mapsUri: p.mapsUri || ''
+    };
+  }
+
+  function phoneDigits(v) {
+    var d = String(v || '').replace(/\D/g, '');
+    if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+    return d;
+  }
+
+  function inquiryFormHTML(place) {
+    var id = nextId('inq');
+    var name = esc(place.name);
+    var placeWord = place.type === 'cemetery' ? 'cemetery' : place.type === 'funeral_home' ? 'funeral home' : 'location';
+    function field(key, label, attrs, required, full) {
+      return '<div' + (full ? ' class="llc-cb__full"' : '') + '><label class="llc-label" for="' + id + '-' + key + '">' + label + (required ? ' <em>*</em>' : '') + '</label>' +
+        '<input class="llc-input" id="' + id + '-' + key + '" name="' + key + '" ' + attrs + (required ? ' required aria-required="true"' : '') +
+        ' aria-describedby="' + id + '-' + key + '-err">' +
+        '<span class="llc-field-err" id="' + id + '-' + key + '-err" data-for="' + key + '"></span></div>';
+    }
+    return '' +
+      '<div class="llc-cb llc-inq">' +
+        '<div class="llc-cb__fh llc-inq__place">' + ICON.pin + '<span>Inquiry for: <strong>' + name + '</strong>' +
+          (place.address ? '<br><small>' + esc(place.address) + '</small>' : '') + '</span></div>' +
+        '<h3 class="llc-cb__title">Ask About Memorial Restoration</h3>' +
+        '<p class="llc-cb__sub">Tell us a little about the memorial. We will coordinate with your ' + placeWord + ' and get back to you.</p>' +
+        '<form class="llc-cb__form" novalidate>' +
+          '<div class="llc-hp" aria-hidden="true"><label for="' + id + '-website">Website</label>' +
+            '<input type="text" id="' + id + '-website" name="website" value="" tabindex="-1" autocomplete="off"></div>' +
+          '<div class="llc-cb__grid">' +
+            field('firstName', 'First Name', 'type="text" autocomplete="given-name"', true) +
+            field('lastName', 'Last Name', 'type="text" autocomplete="family-name"', true) +
+            field('email', 'Email Address', 'type="email" autocomplete="email" inputmode="email"', true) +
+            field('phone', 'Phone Number', 'type="tel" autocomplete="tel" inputmode="tel" placeholder="317-555-0123"', true) +
+            field('nameOnMemorial', 'Name on the Memorial', 'type="text" placeholder="Optional"', false, true) +
+            '<div class="llc-cb__full"><label class="llc-label" for="' + id + '-message">Message</label>' +
+              '<textarea class="llc-input" id="' + id + '-message" name="message" rows="3" maxlength="2000" placeholder="Anything we should know about the memorial? (optional)" aria-describedby="' + id + '-message-err"></textarea>' +
+              '<span class="llc-field-err" id="' + id + '-message-err" data-for="message"></span></div>' +
+            '<div class="llc-cb__full"><label class="llc-check"><input type="checkbox" name="consent" value="yes" required aria-required="true" aria-describedby="' + id + '-consent-err ' + id + '-consent-note"> ' +
+              '<span>I agree that Lasting Legacy Cleaners may contact me and coordinate with ' + name + ' about this memorial. <em class="llc-req">*</em></span></label>' +
+              '<p class="llc-inq__note" id="' + id + '-consent-note">We keep your phone and email private. ' + name + ' will only see your name.</p>' +
+              '<span class="llc-field-err" id="' + id + '-consent-err" data-for="consent"></span></div>' +
+          '</div>' +
+          '<div class="llc-msg llc-msg--error" role="alert"></div>' +
+          '<div class="llc-cb__submit"><button type="submit" class="llc-btn llc-btn--gold llc-btn--block">' + ICON.chat +
+            '<span class="llc-btn__label">Send My Inquiry</span><span class="llc-spin" aria-hidden="true"></span></button></div>' +
+          '<p class="llc-cb__alt">Prefer to call? <a href="' + TEL + '" data-llc-track="call_us">' + esc(CFG.phoneDisplay) + '</a></p>' +
+        '</form>' +
+      '</div>';
+  }
+
+  function setInquiryErr(form, key, msg) {
+    var slot = form.querySelector('.llc-field-err[data-for="' + key + '"]');
+    var input = form.querySelector('[name="' + key + '"]');
+    if (slot) slot.textContent = msg || '';
+    if (input) input.setAttribute('aria-invalid', msg ? 'true' : 'false');
+  }
+
+  function clearInquiryErrs(form) {
+    INQ_FIELDS.forEach(function (k) { setInquiryErr(form, k, ''); });
+  }
+
+  function focusFirstInquiryErr(form) {
+    var bad = form.querySelector('[aria-invalid="true"]');
+    if (bad) { try { bad.focus({ preventScroll: false }); } catch (x) { bad.focus(); } }
+  }
+
+  function readInquiry(form) {
+    var f = form.elements;
+    return {
+      firstName: f.firstName.value.trim(),
+      lastName: f.lastName.value.trim(),
+      email: f.email.value.trim(),
+      phone: phoneDigits(f.phone.value),
+      nameOnMemorial: f.nameOnMemorial.value.trim(),
+      message: f.message.value.trim(),
+      consent: !!f.consent.checked,
+      website: f.website.value
+    };
+  }
+
+  function validateInquiry(form, v) {
+    var errs = {};
+    if (!v.firstName) errs.firstName = INQ_REQUIRED_MSG.firstName;
+    if (!v.lastName) errs.lastName = INQ_REQUIRED_MSG.lastName;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.email)) errs.email = INQ_REQUIRED_MSG.email;
+    if (v.phone.length !== 10) errs.phone = INQ_REQUIRED_MSG.phone;
+    if (!v.consent) errs.consent = INQ_REQUIRED_MSG.consent;
+    clearInquiryErrs(form);
+    for (var k in errs) setInquiryErr(form, k, errs[k]);
+    return !Object.keys(errs).length;
+  }
+
+  // The 400 response lists bad fields. Accept ["email"], [{field,message}], or [{name,message}].
+  function applyServerFieldErrors(form, fields) {
+    var shown = 0;
+    (Array.isArray(fields) ? fields : []).forEach(function (f) {
+      var key = typeof f === 'string' ? f : (f && (f.field || f.name || f.path || f.key)) || '';
+      var msg = f && typeof f === 'object' && f.message ? String(f.message) : '';
+      key = String(key);
+      key = INQ_FIELD_ALIASES[key.toLowerCase()] || INQ_FIELD_ALIASES[key] || key;
+      if (INQ_FIELDS.indexOf(key) === -1) return;
+      setInquiryErr(form, key, msg || INQ_REQUIRED_MSG[key] || 'Please check this field.');
+      shown += 1;
+    });
+    return shown;
+  }
+
+  function sendInquiryCopy(v, place, portal) {
+    var fd = new FormData();
+    var pairs = [
+      ['_subject', 'Website inquiry: ' + v.firstName + ' ' + v.lastName + ' for ' + place.name],
+      ['form_type', 'Memorial Restoration Inquiry'],
+      ['saved_in_portal', portal.saved ? 'yes' : 'no'],
+      ['portal_inquiry_id', portal.id || ''],
+      ['portal_status', portal.status ? String(portal.status) : 'no response'],
+      ['first_name', v.firstName],
+      ['last_name', v.lastName],
+      ['email', v.email],
+      ['phone', v.phone.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3')],
+      ['name_on_memorial', v.nameOnMemorial],
+      ['message', v.message],
+      ['place_name', place.name],
+      ['place_id', place.placeId],
+      ['place_address', place.address],
+      ['place_phone', place.phone],
+      ['place_type', place.type],
+      ['place_maps_url', place.mapsUri || ''],
+      ['consent', v.consent ? 'yes' : 'no'],
+      ['source', 'website-locator'],
+      ['page_url', window.location.href]
+    ];
+    pairs.forEach(function (p) { fd.append(p[0], p[1] == null ? '' : p[1]); });
+    // keepalive lets the background copy finish even if the visitor leaves right after the thank-you.
+    var opts = { method: 'POST', body: fd, headers: { Accept: 'application/json' } };
+    if (portal.saved) opts.keepalive = true;
+    return fetch(CFG.formspree, opts)
+      .then(function (r) { return r.ok; })
+      .catch(function () { return false; });
+  }
+
+  function inquirySuccessHTML(place) {
+    return '<div class="llc-success" role="status">' +
+      '<div class="llc-success__icon">' + ICON.check + '</div>' +
+      '<h3>Inquiry Sent</h3>' +
+      '<p>Thank you. Your inquiry was sent to Lasting Legacy Cleaners. We will coordinate with <strong>' + esc(place.name) + '</strong> and be in touch soon.</p>' +
+      '<a class="llc-btn llc-btn--navy" href="' + TEL + '" data-llc-track="call_us">' + ICON.phone + '<span>Questions? Call <span class="llc-nowrap">' + esc(CFG.phoneDisplay) + '</span></span></a>' +
+    '</div>';
+  }
+
+  function mountInquiry(container, place) {
+    container.innerHTML = inquiryFormHTML(place);
+    var form = container.querySelector('form');
+    var btn = form.querySelector('button[type="submit"]');
+    var label = btn.querySelector('.llc-btn__label');
+    var msg = form.querySelector('.llc-msg');
+    var busy = false;
+    var callLink = ' <a href="' + TEL + '"><strong>' + esc(CFG.phoneDisplay) + '</strong></a>.';
+
+    function setBusy(on) {
+      busy = on;
+      if (!btn.isConnected) return;
+      btn.disabled = on;
+      btn.classList.toggle('is-loading', on);
+      form.setAttribute('aria-busy', on ? 'true' : 'false');
+      label.textContent = on ? 'Sending...' : 'Send My Inquiry';
+    }
+    function showError(html) { msg.innerHTML = html; }
+    function done() {
+      container.innerHTML = inquirySuccessHTML(place);
+      var okBtn = container.querySelector('.llc-success .llc-btn');
+      if (okBtn) { try { okBtn.focus({ preventScroll: true }); } catch (x) { okBtn.focus(); } }
+      var dlg = container.closest('.llc-modal__dialog');
+      if (dlg) dlg.scrollTop = 0;
+    }
+
+    // Clear a field's error as soon as the visitor fixes it.
+    form.addEventListener('input', function (e) {
+      var n = e.target && e.target.name;
+      if (n && INQ_FIELDS.indexOf(n) !== -1 && e.target.getAttribute('aria-invalid') === 'true') setInquiryErr(form, n, '');
+    });
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (busy) return;
+      msg.textContent = '';
+      var v = readInquiry(form);
+      if (!validateInquiry(form, v)) { focusFirstInquiryErr(form); return; }
+
+      var body = {
+        firstName: v.firstName, lastName: v.lastName, email: v.email, phone: v.phone,
+        place: { name: place.name, placeId: place.placeId, address: place.address, phone: place.phone, type: place.type },
+        consent: true, source: 'website-locator', website: v.website
+      };
+      if (v.nameOnMemorial) body.nameOnMemorial = v.nameOnMemorial;
+      if (v.message) body.message = v.message;
+      var isBot = !!v.website;
+
+      setBusy(true);
+      fetch(CFG.inquiryApi, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(body)
+      }).then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (data) { return { status: r.status, ok: r.ok, data: data }; });
+      }, function () {
+        return { status: 0, ok: false, data: null };
+      }).then(function (res) {
+        var d = res.data || {};
+        var saved = res.ok && d.ok === true;
+        var portal = { saved: saved, id: saved && d.id != null ? String(d.id) : '', status: res.status };
+        // Bots that fill the hidden field get a quiet "success" and no email copy.
+        if (isBot) { done(); return; }
+
+        // Backup copy to the owner's inbox, sent every time.
+        var copy = sendInquiryCopy(v, place, portal);
+
+        if (saved) {
+          track('llc_callback_submit', { form: 'restoration_inquiry', funeral_home: place.name, place_type: place.type, saved_in_portal: 'yes' });
+          done();
+          return;
+        }
+        // Portal route not deployed yet (404), or a 2xx we could not confirm: rely on the email copy.
+        if (res.status === 404 || (res.ok && !saved)) {
+          return copy.then(function (sent) {
+            if (sent) {
+              track('llc_callback_submit', { form: 'restoration_inquiry', funeral_home: place.name, place_type: place.type, saved_in_portal: 'no' });
+              done();
+            } else {
+              showError('Sorry, we could not send your inquiry right now. Please try again, or call us at' + callLink);
+            }
+          });
+        }
+        if (res.status === 400) {
+          var shown = applyServerFieldErrors(form, d.fields);
+          showError(esc(shown ? 'Please check the highlighted fields.' : (d.message || 'Please check your details and try again.')) +
+            (shown ? '' : ' You can also call us at' + callLink));
+          focusFirstInquiryErr(form);
+          return;
+        }
+        if (res.status === 429) {
+          showError('We received several requests in a short time. Please wait a few minutes and try again, or call us at' + callLink);
+          return;
+        }
+        showError('Sorry, we could not send your inquiry right now. Please try again in a few minutes, or call us at' + callLink);
+      }).catch(function () {
+        showError('Sorry, we could not send your inquiry right now. Please call us at' + callLink);
+      }).then(function () { setBusy(false); });
+    });
+  }
+
   /* ---------------------------------------------------------------- Locator */
   function locatorHTML(variant) {
     var id = nextId('zip');
@@ -388,12 +673,8 @@
       if (ask) {
         e.preventDefault();
         var q = self.places[+ask.getAttribute('data-llc-fh-ask')];
-        openCallback({
-          funeralHome: q ? q.name : '', funeralHomePhone: q ? q.phone : '',
-          funeralHomeAddress: q ? q.address : '', placeKind: q ? q.kind : '',
-          placeId: q ? q.id : '', placeMapsUri: q ? q.mapsUri : '',
-          zip: self.zip, source: 'locator_card'
-        });
+        if (q && q.name) openInquiry(q);
+        else openCallback({ zip: self.zip, source: 'callback_button' });
       }
     });
   }
@@ -535,10 +816,29 @@
   }
 
   function openCallback(prefill) {
+    // Place-specific inquiries use the portal form.
+    if (prefill && prefill.source === 'locator_card' && prefill.funeralHome) {
+      openInquiry({ name: prefill.funeralHome, id: prefill.placeId, address: prefill.funeralHomeAddress, phone: prefill.funeralHomePhone, kind: prefill.placeKind, mapsUri: prefill.placeMapsUri });
+      return;
+    }
     openModal('callback');
     var box = modal.querySelector('.llc-modal-callback');
     mountCallback(box, prefill || {});
     setTimeout(function () { var n = box.querySelector('input[name="name"]'); if (n) n.focus(); }, 30);
+  }
+
+  // place: a locator result ({ name, id, address, phone, kind, mapsUri }) or a contract-shaped place.
+  function openInquiry(place) {
+    var pl = placeFromResult(place);
+    if (!pl.name) { openCallback({ source: 'callback_button' }); return; }
+    openModal('callback');
+    var box = modal.querySelector('.llc-modal-callback');
+    mountInquiry(box, pl);
+    track('llc_inquiry_open', { funeral_home: pl.name, place_type: pl.type });
+    setTimeout(function () {
+      var n = box.querySelector('input[name="firstName"]');
+      if (n && !box.contains(document.activeElement)) n.focus();
+    }, 30);
   }
 
   /* ------------------------------------------------------------------ Toast */
@@ -555,7 +855,7 @@
     var b = toast.querySelector('[data-llc-toast-cb]');
     b.onclick = function () {
       toast.classList.remove('is-show');
-      openCallback({ funeralHome: place.name, funeralHomePhone: place.phone, funeralHomeAddress: place.address, placeKind: place.kind, placeId: place.id, placeMapsUri: place.mapsUri, zip: zip, source: 'locator_card' });
+      openInquiry(place);
     };
     toast.classList.add('is-show');
     clearTimeout(toastTimer);
@@ -713,7 +1013,7 @@
     return origSearch.call(this, z);
   };
 
-  window.LLCConnect = { openLocator: openLocator, openCallback: openCallback, config: CFG };
+  window.LLCConnect = { openLocator: openLocator, openCallback: openCallback, openInquiry: openInquiry, config: CFG };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

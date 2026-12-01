@@ -7,7 +7,8 @@
  *   node tools/apply-llc-connect.mjs          # from the repo root
  *
  * What it does (no visible copy is changed):
- *   1. Every page: adds /llc/llc-connect.css in <head> and /llc/llc-connect.js before </body>.
+ *   1. Every page: adds /llc/llc-connect.css in <head> and /llc/llc-connect.js before </body>,
+ *      and updates the ?v= version on includes that are already there.
  *   2. Home page (index.html):
  *      - Adds the Funeral Home ZIP Locator into the "Find a Memorial Care Plan Provider" section (#funreal),
  *        where the WordPress plugin widget used to render.
@@ -24,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = process.cwd();
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const FORMSPREE = 'https://formspree.io/f/mdeanrnv';
 
 const CSS_TAG = `<link rel="stylesheet" id="llc-connect-css" href="/llc/llc-connect.css?v=${VERSION}" media="all">`;
@@ -43,6 +44,7 @@ const fail = (msg) => { console.error('[llc] ERROR:', msg); process.exitCode = 1
 function walk(dir, out = []) {
   for (const name of fs.readdirSync(dir)) {
     if (name === '.git' || name === 'node_modules' || name === 'wp-content' || name === 'wp-includes') continue;
+    if (dir === ROOT && name === 'videos') continue; // the video pages do not load llc-connect
     const p = path.join(dir, name);
     const st = fs.statSync(p);
     if (st.isDirectory()) walk(p, out);
@@ -73,6 +75,8 @@ for (const file of pages) {
     if (i === -1) { fail(`no </body> in ${file}`); continue; }
     h = h.slice(0, i) + JS_TAG + '\n' + h.slice(i);
   }
+  // Keep the ?v= cache-buster on existing includes in step with VERSION.
+  h = h.replace(/(\/llc\/llc-connect\.(?:css|js))\?v=[0-9A-Za-z.\-]+/g, `$1?v=${VERSION}`);
   if (h !== before) { fs.writeFileSync(file, h); log('includes ->', path.relative(ROOT, file)); }
 }
 

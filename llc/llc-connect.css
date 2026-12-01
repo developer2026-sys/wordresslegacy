@@ -1,6 +1,6 @@
 /* ==========================================================================
    Lasting Legacy Cleaners - Connect layer
-   Sitewide call CTAs, Funeral Home and Cemetery ZIP Locator, Formspree inquiry and call-back form.
+   Sitewide call CTAs, Funeral Home and Cemetery ZIP Locator, portal inquiry form and Formspree call-back form.
    Brand: navy #192B3E, gold #C9A85C, light gold #E3C98A, cream #F4F0E8
    Fonts already loaded by the site: Cormorant Garamond (display), Jost (text)
    Everything is namespaced .llc-* so it cannot collide with Elementor styles.
@@ -208,11 +208,18 @@ body.llc-has-dock .call-now-button { display: none !important; } /* our dock rep
 .llc-cb__submit { margin-top: 16px; }
 .llc-cb__alt { margin-top: 12px; text-align: center; font-size: 15px; color: var(--llc-muted); }
 .llc-cb__alt a { color: var(--llc-navy); font-weight: 700; }
-.llc-hp { position: absolute !important; left: -10000px !important; width: 1px; height: 1px; overflow: hidden; }
+/* Place inquiry (portal) */
+.llc-inq .llc-inq__place { margin-bottom: 18px; }
+.llc-inq__note { margin: 6px 0 0 28px; font-size: 13.5px; color: var(--llc-muted); line-height: 1.4; }
+.llc-check .llc-req { color: var(--llc-err); font-style: normal; }
+.llc-cb .llc-msg a { color: inherit; white-space: nowrap; }
+.llc-hp { position: absolute !important; left: -10000px !important; top: auto !important; width: 1px !important; height: 1px !important; overflow: hidden !important; opacity: 0; pointer-events: none; }
 .llc-success { text-align: center; padding: 26px 10px; }
 .llc-success__icon { width: 64px; height: 64px; border-radius: 50%; background: #e6f4ea; color: var(--llc-ok); display: grid; place-items: center; margin: 0 auto 14px; font-size: 32px; }
 .llc-success h3 { font-family: var(--llc-display); font-size: 32px; color: var(--llc-navy); margin: 0 0 8px; }
 .llc-success p { color: var(--llc-muted); font-size: 16px; margin: 0 0 16px; }
+.llc-root .llc-success .llc-btn { max-width: 100%; white-space: normal; text-align: center; }
+.llc-nowrap { white-space: nowrap; }
 @media (max-width: 560px) { .llc-cb__grid { grid-template-columns: 1fr; } }
 
 /* ---------- Modal ---------- */

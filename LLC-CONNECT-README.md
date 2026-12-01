@@ -97,12 +97,13 @@ The endpoint is already in the code: `https://formspree.io/f/mdeanrnv`. It appea
 
 Fields Formspree receives:
 - **Service request:** `name, email, phone, service, memorial_name, message, sms_consent, terms_agreed`
-- **Call back / restoration inquiry:** `form_type, name, phone, email, zip, best_time_to_call, funeral_home, funeral_home_phone, funeral_home_address, place_type, place_id, place_maps_url, memorial_name (inquiry only), message, sms_consent, terms_agreed, source, page_url`
+- **Call back:** `form_type, name, phone, email, zip, best_time_to_call, funeral_home, funeral_home_phone, funeral_home_address, place_type, place_id, place_maps_url, message, sms_consent, terms_agreed, source, page_url`
+- **Send an Inquiry (locator result):** posts JSON to `/api/inquiries` (the portal API) first. A backup copy then goes to Formspree every time, with subject `Website inquiry: {first} {last} for {place}` and fields `form_type, saved_in_portal (yes/no), portal_inquiry_id, portal_status, first_name, last_name, email, phone, name_on_memorial, message, place_name, place_id, place_address, place_phone, place_type, place_maps_url, consent, source, page_url`. If the portal returns 404 (not deployed), the family still sees the thank-you once the Formspree copy is sent.
 
 ---
 
 ## Rules for future edits
 - **Don't rename** the form field names or remove `data-llc-formspree="service-request"` from the homepage form.
 - If the site is **re-exported from WordPress**, run `node tools/apply-llc-connect.mjs` from the repo root before pushing. It re-adds everything and is safe to run twice.
-- If you edit `llc-connect.js` or `.css`, bump `?v=1.1.0` in the page includes so browsers load the new version (the script can do it: change `VERSION` at the top).
+- If you edit `llc-connect.js` or `.css`, bump the `?v=` version (now `1.2.0`) in the page includes so browsers load the new version. The script does it: change `VERSION` at the top and run it.
 - The bottom call bar hides the small third-party "Call Now Button" to avoid overlap. To keep that button, delete the CSS line marked `our dock replaces the small Call Now Button` in `llc-connect.css`.
