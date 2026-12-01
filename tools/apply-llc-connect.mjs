@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = process.cwd();
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const FORMSPREE = 'https://formspree.io/f/mdeanrnv';
 
 const CSS_TAG = `<link rel="stylesheet" id="llc-connect-css" href="/llc/llc-connect.css?v=${VERSION}" media="all">`;

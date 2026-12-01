@@ -1,263 +1,332 @@
 /**
- * Lasting Legacy Cleaners - Funeral Home ZIP Locator API (Vercel Serverless Function)
+ * Lasting Legacy Cleaners - Funeral Home and Cemetery ZIP Locator API (Vercel Serverless Function)
  *
- * Route:   GET /api/llc-funeral-homes?zip=46062
- * Returns: { ok: true, zip, location: {lat,lng,formatted_address}, results: [...] }
+ * Route:   GET /api/llc-funeral-homes?zip=46038
+ * Returns: { ok: true, zip, location: {lat,lng,formatted_address}|null, count, results: [...] }
+ * Errors:  { ok: false, code, message }   (codes: invalid_zip, method_not_allowed, no_key,
+ *                                           google_denied, rate_limited, timeout, search_failed)
  *
- * This is the static-site replacement for the WordPress "Funeral Home ZIP Locator"
- * plugin (wp-admin/admin-ajax.php?action=fzl_search_zip), which cannot run on Vercel.
- * Same Google APIs, same logic:
- *   1) Google Geocoding API      -> ZIP code to lat/lng (US only)
- *   2) Google Places API (New)   -> Nearby Search, includedTypes: ["funeral_home"]
+ * Uses only Google Places API (New) Text Search (places:searchText), called from the server so
+ * the key never reaches the browser. Three requests run in parallel:
+ *   1) "funeral home near <zip>, USA"   includedType funeral_home
+ *   2) "cemetery near <zip>, USA"       includedType cemetery
+ *   3) "<zip>, USA"                     to find the ZIP's center, used for distance and sorting
+ * Results are merged, deduplicated by place id, sorted by distance and capped.
  *
- * REQUIRED Vercel environment variable:
- *   GOOGLE_MAPS_API_KEY   Server key with "Geocoding API" and "Places API (New)" enabled.
- *                         Do NOT restrict it by HTTP referrer (server calls send no referrer).
- *                         Restrict it by API instead (Geocoding API + Places API (New)).
- * OPTIONAL:
- *   LLC_SEARCH_RADIUS_M   Search radius in meters (default 40000 = ~25 miles, max 50000)
- *   LLC_RESULTS_LIMIT     Max results (default 6, max 20)
+ * The Geocoding API is no longer used. It returned REQUEST_DENIED for the project key, which is
+ * why ZIP search failed for every visitor.
  *
- * Note: vercel.json rewrites /api/:path* to the partner-portal backend. Vercel serves real
- * files and functions BEFORE rewrites, and vercel.json also has an explicit pass-through
- * rule for this path, so this function is not affected by that rewrite.
+ * Environment variables (Vercel > Project wordresslegacy > Settings > Environment Variables):
+ *   GOOGLE_PLACES_API_KEY  preferred name; GOOGLE_MAPS_API_KEY (already on the project) also works.
+ *                          The key needs "Places API (New)" enabled, billing on, and no HTTP referrer
+ *                          restriction (server calls send no referrer).
+ *   LLC_RESULTS_LIMIT      optional, max results returned (default 15, range 1 to 20)
+ *   LLC_MAX_DISTANCE_MI    optional, drop results farther than this from the ZIP (default 60)
+ *
+ * vercel.json has a pass-through rewrite for this path ahead of the /api/:path* portal rewrite.
  */
 
 'use strict';
 
-const CACHE = new Map(); // warm-instance cache: zip -> { t, payload }
-const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const TEXT_SEARCH_URL = 'https://places.googleapis.com/v1/places:searchText';
 
-const FIELD_MASK = [
+const PLACE_FIELDS = [
   'places.id',
   'places.displayName',
   'places.formattedAddress',
-  'places.addressComponents',
   'places.location',
+  'places.types',
+  'places.primaryType',
   'places.nationalPhoneNumber',
   'places.internationalPhoneNumber',
   'places.rating',
   'places.userRatingCount',
   'places.googleMapsUri',
   'places.websiteUri',
-  'places.regularOpeningHours.openNow',
   'places.businessStatus',
 ].join(',');
 
-const US_ZIP_MSG =
-  'This ZIP code system only works for USA. Please enter a valid 5-digit US ZIP code.';
+// Cheaper field set for the ZIP center lookup.
+const CENTER_FIELDS = 'places.location,places.formattedAddress,places.types,places.addressComponents';
+
+const SEARCHES = [
+  { kind: 'funeral_home', label: 'Funeral home', query: (zip) => `funeral home near ${zip}, USA` },
+  { kind: 'cemetery', label: 'Cemetery', query: (zip) => `cemetery near ${zip}, USA` },
+];
+
+const PER_QUERY = 10;
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // warm-instance cache, 6 hours
+const EDGE_CACHE_SECONDS = 21600; // Vercel edge cache, 6 hours
+const CACHE = new Map();
 
 function send(res, status, body, cacheSeconds) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (cacheSeconds) {
-    // Cache successful lookups at Vercel's edge to keep Google API costs low.
-    res.setHeader('Cache-Control', `public, s-maxage=${cacheSeconds}, stale-while-revalidate=86400`);
+    res.setHeader(
+      'Cache-Control',
+      `public, max-age=300, s-maxage=${cacheSeconds}, stale-while-revalidate=86400`
+    );
   } else {
     res.setHeader('Cache-Control', 'no-store');
   }
   res.end(JSON.stringify(body));
 }
 
-function clampInt(value, def, min, max) {
-  const n = parseInt(value, 10);
-  if (Number.isNaN(n)) return def;
+function fail(res, status, code, message) {
+  return send(res, status, { ok: false, code, message });
+}
+
+function clampNum(value, def, min, max) {
+  const n = Number(value);
+  if (value === undefined || value === '' || !Number.isFinite(n)) return def;
   return Math.min(max, Math.max(min, n));
 }
 
-async function fetchJson(url, options, timeoutMs) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+function readZip(req) {
+  let zip = '';
   try {
-    const r = await fetch(url, { ...options, signal: ctrl.signal });
+    const url = new URL(req.url || '/', 'http://localhost');
+    zip = url.searchParams.get('zip') || '';
+  } catch (e) {
+    zip = '';
+  }
+  if (!zip && req.body) {
+    if (typeof req.body === 'string') {
+      try {
+        zip = JSON.parse(req.body).zip || '';
+      } catch (e) {
+        zip = new URLSearchParams(req.body).get('zip') || '';
+      }
+    } else if (typeof req.body === 'object') {
+      zip = req.body.zip || '';
+    }
+  }
+  return String(zip).trim();
+}
+
+class GoogleError extends Error {
+  constructor(message, httpStatus, googleStatus) {
+    super(message);
+    this.httpStatus = httpStatus;
+    this.googleStatus = googleStatus || '';
+  }
+}
+
+async function textSearch(body, fieldMask, key, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs || 10000);
+  try {
+    const r = await fetch(TEXT_SEARCH_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': key,
+        'X-Goog-FieldMask': fieldMask,
+      },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
     let data = null;
     try {
       data = await r.json();
     } catch (e) {
       data = null;
     }
-    return { status: r.status, data };
+    if (!r.ok) {
+      const err = (data && data.error) || {};
+      throw new GoogleError(String(err.message || `HTTP ${r.status}`).slice(0, 300), r.status, err.status);
+    }
+    return (data && Array.isArray(data.places)) ? data.places : [];
   } finally {
     clearTimeout(timer);
   }
 }
 
-function geocodeStatusMessage(status) {
-  switch (status) {
-    case 'ZERO_RESULTS':
-      return 'That ZIP code could not be found. Please double-check it and try again.';
-    case 'OVER_QUERY_LIMIT':
-      return 'The search service is temporarily over its usage limit. Please try again shortly.';
-    case 'REQUEST_DENIED':
-      return 'The search request was denied. Please check the Google API key configuration.';
-    case 'INVALID_REQUEST':
-      return 'The search request was invalid.';
-    default:
-      return 'The geocoding service returned an error. Please try again later.';
-  }
+function milesBetween(a, b) {
+  const R = 3958.8;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-async function geocodeZip(zip, key) {
-  const params = new URLSearchParams({
-    address: `${zip}, USA`,
-    components: `postal_code:${zip}|country:US`,
-    key,
-  });
-  const { status, data } = await fetchJson(
-    `https://maps.googleapis.com/maps/api/geocode/json?${params.toString()}`,
-    { method: 'GET' },
-    12000
-  );
-  if (status !== 200 || !data) {
-    throw new Error('The geocoding service returned an unexpected response.');
-  }
-  if (data.status !== 'OK') {
-    const err = new Error(geocodeStatusMessage(data.status));
-    err.publicStatus = data.status === 'ZERO_RESULTS' ? 404 : 502;
-    throw err;
-  }
-  const result = data.results && data.results[0];
-  if (!result || !result.geometry || !result.geometry.location) {
-    const err = new Error('That ZIP code could not be located.');
-    err.publicStatus = 404;
-    throw err;
-  }
-  return {
-    lat: Number(result.geometry.location.lat),
-    lng: Number(result.geometry.location.lng),
-    formatted_address: result.formatted_address || '',
-  };
-}
-
-async function searchFuneralHomes(location, radius, limit, key) {
-  const body = {
-    includedTypes: ['funeral_home'],
-    maxResultCount: limit,
-    locationRestriction: {
-      circle: {
-        center: { latitude: location.lat, longitude: location.lng },
-        radius: radius,
-      },
-    },
-    rankPreference: 'DISTANCE',
-  };
-  const { status, data } = await fetchJson(
-    'https://places.googleapis.com/v1/places:searchNearby',
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': key,
-        'X-Goog-FieldMask': FIELD_MASK,
-      },
-      body: JSON.stringify(body),
-    },
-    15000
-  );
-
-  if (status !== 200) {
-    const detail = data && data.error && data.error.message ? ` (${String(data.error.message).slice(0, 200)})` : '';
-    throw new Error(
-      `The places service returned an error${detail}. Please check the API key and that Places API (New) is enabled.`
-    );
-  }
-
-  const places = (data && Array.isArray(data.places)) ? data.places : [];
-  return places
-    .filter((p) => !p.businessStatus || p.businessStatus === 'OPERATIONAL')
-    .map((p) => {
-      const lat = p.location ? Number(p.location.latitude) : null;
-      const lng = p.location ? Number(p.location.longitude) : null;
-      let postalCode = '';
-      if (Array.isArray(p.addressComponents)) {
-        const pc = p.addressComponents.find((c) => Array.isArray(c.types) && c.types.includes('postal_code'));
-        if (pc) postalCode = pc.longText || '';
-      }
-      const mapsUri = p.googleMapsUri
-        || (lat && lng ? `https://www.google.com/maps/search/?api=1&query=${lat},${lng}` : '');
+// Pick the result that really is this ZIP code, so distances are measured from the right place.
+function pickZipCenter(places, zip) {
+  for (const p of places) {
+    if (!p || !p.location) continue;
+    const comps = Array.isArray(p.addressComponents) ? p.addressComponents : [];
+    const pc = comps.find((c) => Array.isArray(c.types) && c.types.includes('postal_code'));
+    const cc = comps.find((c) => Array.isArray(c.types) && c.types.includes('country'));
+    const isZip = Array.isArray(p.types) && p.types.includes('postal_code');
+    const zipMatches = pc && (pc.longText === zip || pc.shortText === zip);
+    const inUS = !cc || cc.shortText === 'US';
+    if (isZip && zipMatches && inUS) {
       return {
-        name: (p.displayName && p.displayName.text) || 'Funeral Home',
-        address: p.formattedAddress || '',
-        postalCode,
-        phone: p.nationalPhoneNumber || p.internationalPhoneNumber || '',
-        rating: typeof p.rating === 'number' ? p.rating : null,
-        ratingCount: typeof p.userRatingCount === 'number' ? p.userRatingCount : 0,
-        openNow: p.regularOpeningHours && typeof p.regularOpeningHours.openNow === 'boolean'
-          ? p.regularOpeningHours.openNow
-          : null,
-        website: p.websiteUri || '',
-        mapsUri,
-        lat,
-        lng,
+        lat: Number(p.location.latitude),
+        lng: Number(p.location.longitude),
+        formatted_address: p.formattedAddress || '',
       };
-    });
+    }
+  }
+  return null;
 }
 
-module.exports = async function handler(req, res) {
+function normalize(p, search) {
+  const lat = p.location ? Number(p.location.latitude) : null;
+  const lng = p.location ? Number(p.location.longitude) : null;
+  const types = Array.isArray(p.types) ? p.types : [];
+  let kind = search.kind;
+  if (types.includes('cemetery') && !types.includes('funeral_home')) kind = 'cemetery';
+  else if (types.includes('funeral_home') && !types.includes('cemetery')) kind = 'funeral_home';
+  return {
+    id: p.id || '',
+    name: (p.displayName && p.displayName.text) || (kind === 'cemetery' ? 'Cemetery' : 'Funeral Home'),
+    kind,
+    kindLabel: kind === 'cemetery' ? 'Cemetery' : 'Funeral home',
+    address: p.formattedAddress || '',
+    phone: p.nationalPhoneNumber || p.internationalPhoneNumber || '',
+    rating: typeof p.rating === 'number' ? p.rating : null,
+    ratingCount: typeof p.userRatingCount === 'number' ? p.userRatingCount : 0,
+    website: p.websiteUri || '',
+    mapsUri: p.googleMapsUri
+      || (lat != null && lng != null ? `https://www.google.com/maps/search/?api=1&query=${lat},${lng}` : ''),
+    lat,
+    lng,
+    distanceMiles: null,
+  };
+}
+
+async function findPlaces(zip, key, limit, maxMiles) {
+  const typedSearches = SEARCHES.map((s) =>
+    textSearch(
+      {
+        textQuery: s.query(zip),
+        includedType: s.kind,
+        strictTypeFiltering: true,
+        regionCode: 'US',
+        languageCode: 'en',
+        pageSize: PER_QUERY,
+      },
+      PLACE_FIELDS,
+      key
+    )
+  );
+  const centerSearch = textSearch(
+    { textQuery: `${zip}, USA`, regionCode: 'US', languageCode: 'en', pageSize: 3 },
+    CENTER_FIELDS,
+    key,
+    8000
+  );
+
+  const settled = await Promise.allSettled([...typedSearches, centerSearch]);
+  const typed = settled.slice(0, SEARCHES.length);
+  const centerResult = settled[SEARCHES.length];
+
+  // If every place search failed, surface the first error.
+  if (typed.every((s) => s.status === 'rejected')) throw typed[0].reason;
+  typed.forEach((s, i) => {
+    if (s.status === 'rejected') {
+      console.error('[llc-funeral-homes]', zip, SEARCHES[i].kind, 'search failed:', s.reason && s.reason.message);
+    }
+  });
+
+  const center = centerResult.status === 'fulfilled' ? pickZipCenter(centerResult.value, zip) : null;
+  if (centerResult.status === 'rejected') {
+    console.error('[llc-funeral-homes]', zip, 'center lookup failed:', centerResult.reason && centerResult.reason.message);
+  }
+
+  const seen = new Map();
+  typed.forEach((s, i) => {
+    if (s.status !== 'fulfilled') return;
+    s.value.forEach((p, rank) => {
+      if (!p || (p.businessStatus && p.businessStatus !== 'OPERATIONAL')) return;
+      const item = normalize(p, SEARCHES[i]);
+      const dedupeKey = item.id || `${item.name}|${item.address}`.toLowerCase();
+      if (seen.has(dedupeKey)) return;
+      item._rank = rank;
+      seen.set(dedupeKey, item);
+    });
+  });
+
+  let results = Array.from(seen.values());
+  if (center) {
+    results.forEach((r) => {
+      if (r.lat != null && r.lng != null) {
+        r.distanceMiles = Math.round(milesBetween(center, { lat: r.lat, lng: r.lng }) * 10) / 10;
+      }
+    });
+    results = results.filter((r) => r.distanceMiles == null || r.distanceMiles <= maxMiles);
+    results.sort((a, b) => (a.distanceMiles ?? 1e9) - (b.distanceMiles ?? 1e9));
+  } else {
+    // No center: interleave by Google's own relevance rank.
+    results.sort((a, b) => a._rank - b._rank);
+  }
+  results.forEach((r) => { delete r._rank; });
+  return { center, results: results.slice(0, limit) };
+}
+
+async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
     res.setHeader('Allow', 'GET, POST, OPTIONS');
     return res.end();
   }
   if (req.method !== 'GET' && req.method !== 'POST') {
-    return send(res, 405, { ok: false, message: 'Method not allowed.' });
+    res.setHeader('Allow', 'GET, POST, OPTIONS');
+    return fail(res, 405, 'method_not_allowed', 'Method not allowed.');
   }
 
-  // Accept ?zip= (GET) or {"zip": "..."} / form body (POST).
-  let zip = '';
-  try {
-    const url = new URL(req.url, 'http://localhost');
-    zip = url.searchParams.get('zip') || '';
-    if (!zip && req.body) {
-      if (typeof req.body === 'string') {
-        try { zip = JSON.parse(req.body).zip || ''; } catch (e) { zip = new URLSearchParams(req.body).get('zip') || ''; }
-      } else if (typeof req.body === 'object') {
-        zip = req.body.zip || '';
-      }
-    }
-  } catch (e) {
-    zip = '';
-  }
-  zip = String(zip).trim();
-
-  if (!/^\d{5}$/.test(zip)) {
-    return send(res, 400, { ok: false, code: 'invalid_zip', message: US_ZIP_MSG });
+  const zip = readZip(req);
+  if (!/^\d{5}$/.test(zip) || zip === '00000') {
+    return fail(res, 400, 'invalid_zip', 'Please enter a valid 5-digit US ZIP code.');
   }
 
-  const key = process.env.GOOGLE_MAPS_API_KEY || process.env.FZL_GOOGLE_API_KEY || '';
+  const key = (
+    process.env.GOOGLE_PLACES_API_KEY ||
+    process.env.GOOGLE_MAPS_API_KEY ||
+    process.env.FZL_GOOGLE_API_KEY ||
+    ''
+  ).trim();
   if (!key) {
-    return send(res, 500, {
-      ok: false,
-      code: 'no_key',
-      message: 'The funeral home search is not configured yet.',
-    });
+    console.error('[llc-funeral-homes] no Google API key env var is set (GOOGLE_PLACES_API_KEY)');
+    return fail(res, 503, 'no_key', 'The funeral home search is not set up yet.');
   }
 
-  const radius = clampInt(process.env.LLC_SEARCH_RADIUS_M, 40000, 1000, 50000);
-  const limit = clampInt(process.env.LLC_RESULTS_LIMIT, 6, 1, 20);
+  const limit = Math.round(clampNum(process.env.LLC_RESULTS_LIMIT, 15, 1, 20));
+  const maxMiles = clampNum(process.env.LLC_MAX_DISTANCE_MI, 60, 5, 200);
 
   const cached = CACHE.get(zip);
   if (cached && Date.now() - cached.t < CACHE_TTL_MS) {
-    return send(res, 200, cached.payload, 21600);
+    return send(res, 200, cached.payload, EDGE_CACHE_SECONDS);
   }
 
   try {
-    const location = await geocodeZip(zip, key);
-    const results = await searchFuneralHomes(location, radius, limit, key);
-    const payload = { ok: true, zip, location, results };
+    const { center, results } = await findPlaces(zip, key, limit, maxMiles);
+    const payload = { ok: true, zip, location: center, count: results.length, results };
     CACHE.set(zip, { t: Date.now(), payload });
     if (CACHE.size > 500) CACHE.delete(CACHE.keys().next().value);
-    return send(res, 200, payload, 21600);
+    // Cache empty results for less time, in case it was a hiccup.
+    return send(res, 200, payload, results.length ? EDGE_CACHE_SECONDS : 600);
   } catch (err) {
     const aborted = err && err.name === 'AbortError';
-    console.error('[llc-funeral-homes]', zip, err && err.message);
-    return send(res, (err && err.publicStatus) || 502, {
-      ok: false,
-      code: aborted ? 'timeout' : 'search_failed',
-      message: aborted
-        ? 'The search took too long. Please try again.'
-        : (err && err.message) || 'Something went wrong while searching.',
-    });
+    console.error(
+      '[llc-funeral-homes]', zip,
+      aborted ? 'timeout' : `google ${err && err.httpStatus} ${err && err.googleStatus}: ${err && err.message}`
+    );
+    if (aborted) return fail(res, 504, 'timeout', 'The search took too long. Please try again.');
+    const s = err && err.httpStatus;
+    if (s === 400 || s === 401 || s === 403) {
+      return fail(res, 502, 'google_denied', 'The funeral home search is not available right now.');
+    }
+    if (s === 429) {
+      return fail(res, 503, 'rate_limited', 'The search is busy right now. Please try again in a minute.');
+    }
+    return fail(res, 502, 'search_failed', 'Something went wrong while searching. Please try again.');
   }
-};
+}
+
+module.exports = handler;
+module.exports._internals = { pickZipCenter, normalize, milesBetween, readZip, CACHE };

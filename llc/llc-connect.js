@@ -1,7 +1,8 @@
 /*!
- * Lasting Legacy Cleaners - Connect layer  v1.0.0
+ * Lasting Legacy Cleaners - Connect layer  v1.1.0
  * - Sitewide "Call 317-970-3904" top bar + floating/sticky call dock
- * - Funeral Home ZIP Locator (calls /api/llc-funeral-homes, a Vercel function)
+ * - Funeral Home and Cemetery ZIP Locator (calls /api/llc-funeral-homes, a Vercel function)
+ *   Each result has "Send an Inquiry", which posts to Formspree with that place prefilled
  * - "Request a Call Back" form posted to Formspree (AJAX, no page reload)
  * - Takes over the existing Elementor "Memorial Service Request" form so it posts to
  *   Formspree instead of WordPress admin-ajax.php (which does not exist on Vercel)
@@ -174,20 +175,32 @@
     prefill = prefill || {};
     var id = nextId('cb');
     var fh = prefill.funeralHome || '';
+    var isInquiry = !!fh && prefill.source === 'locator_card';
+    var placeWord = prefill.placeKind === 'cemetery' ? 'cemetery' : 'funeral home';
     var fhBox = fh
-      ? '<div class="llc-cb__fh">' + ICON.pin + '<span>Regarding: <strong>' + esc(fh) + '</strong>' +
+      ? '<div class="llc-cb__fh">' + ICON.pin + '<span>' + (isInquiry ? 'Your ' + esc(placeWord) + ': ' : 'Regarding: ') + '<strong>' + esc(fh) + '</strong>' +
         (prefill.funeralHomeAddress ? '<br><small>' + esc(prefill.funeralHomeAddress) + '</small>' : '') + '</span></div>'
       : '';
+    var title = isInquiry ? 'Ask About Memorial Restoration' : 'Request a Call Back';
+    var sub = isInquiry
+      ? 'Tell us a little about the memorial. We will reach out to your ' + esc(placeWord) + ' and call you, usually within 24 hours.'
+      : 'Leave your details and a member of the Lasting Legacy team will call you, usually within 24 hours.';
+    var subject = isInquiry
+      ? 'Memorial Restoration Inquiry: ' + fh + ' - Lasting Legacy Website'
+      : 'Call Back Request - Lasting Legacy Website';
     return '' +
       '<div class="llc-cb">' +
-        '<h3 class="llc-cb__title">Request a Call Back</h3>' +
-        '<p class="llc-cb__sub">Leave your details and a member of the Lasting Legacy team will call you, usually within 24 hours.</p>' +
+        '<h3 class="llc-cb__title">' + title + '</h3>' +
+        '<p class="llc-cb__sub">' + sub + '</p>' +
         fhBox +
         '<form class="llc-cb__form" action="' + esc(CFG.formspree) + '" method="POST" novalidate>' +
-          '<input type="hidden" name="_subject" value="Call Back Request - Lasting Legacy Website">' +
-          '<input type="hidden" name="form_type" value="Call Back Request">' +
+          '<input type="hidden" name="_subject" value="' + esc(subject) + '">' +
+          '<input type="hidden" name="form_type" value="' + (isInquiry ? 'Memorial Restoration Inquiry' : 'Call Back Request') + '">' +
           '<input type="hidden" name="funeral_home_phone" value="' + esc(prefill.funeralHomePhone || '') + '">' +
           '<input type="hidden" name="funeral_home_address" value="' + esc(prefill.funeralHomeAddress || '') + '">' +
+          '<input type="hidden" name="place_type" value="' + esc(prefill.placeKind || '') + '">' +
+          '<input type="hidden" name="place_id" value="' + esc(prefill.placeId || '') + '">' +
+          '<input type="hidden" name="place_maps_url" value="' + esc(prefill.placeMapsUri || '') + '">' +
           '<input type="hidden" name="source" value="' + esc(prefill.source || 'website') + '">' +
           '<div class="llc-hp" aria-hidden="true"><label>Leave this field empty<input type="text" name="_gotcha" tabindex="-1" autocomplete="off"></label></div>' +
           '<div class="llc-cb__grid">' +
@@ -209,14 +222,20 @@
               '</select></div>' +
             '<div><label class="llc-label" for="' + id + '-fh">Funeral Home or Cemetery</label>' +
               '<input class="llc-input" id="' + id + '-fh" name="funeral_home" type="text" value="' + esc(fh) + '"></div>' +
+            (isInquiry
+              ? '<div class="llc-cb__full"><label class="llc-label" for="' + id + '-mem">Name on the Memorial</label>' +
+                  '<input class="llc-input" id="' + id + '-mem" name="memorial_name" type="text" placeholder="Optional"></div>'
+              : '') +
             '<div class="llc-cb__full"><label class="llc-label" for="' + id + '-msg">Message</label>' +
-              '<textarea class="llc-input" id="' + id + '-msg" name="message" rows="3" placeholder="How can we help? (optional)"></textarea></div>' +
+              '<textarea class="llc-input" id="' + id + '-msg" name="message" rows="3" placeholder="' +
+                (isInquiry ? 'Where is the memorial, and what would you like done? (optional)' : 'How can we help? (optional)') +
+              '"></textarea></div>' +
             '<div class="llc-cb__full"><label class="llc-check"><input type="checkbox" name="sms_consent" value="Yes"> <span>' + esc(SMS_CONSENT) + '</span></label></div>' +
             '<div class="llc-cb__full"><label class="llc-check"><input type="checkbox" name="terms_agreed" value="Yes" required> <span>I agree to the <a href="' + esc(CFG.termsUrl) + '" target="_blank" rel="noopener">Terms and Conditions</a> and <a href="' + esc(CFG.privacyUrl) + '" target="_blank" rel="noopener">Privacy Policy</a>. <em style="color:#b3261e;font-style:normal">*</em></span></label>' +
               '<span class="llc-field-err" data-for="terms_agreed"></span></div>' +
           '</div>' +
           '<div class="llc-msg llc-msg--error" role="alert"></div>' +
-          '<div class="llc-cb__submit"><button type="submit" class="llc-btn llc-btn--gold llc-btn--block">' + ICON.phone + '<span>Request My Call Back</span><span class="llc-spin" aria-hidden="true"></span></button></div>' +
+          '<div class="llc-cb__submit"><button type="submit" class="llc-btn llc-btn--gold llc-btn--block">' + (isInquiry ? ICON.chat : ICON.phone) + '<span>' + (isInquiry ? 'Send My Inquiry' : 'Request My Call Back') + '</span><span class="llc-spin" aria-hidden="true"></span></button></div>' +
           '<p class="llc-cb__alt">Prefer to call now? <a href="' + TEL + '" data-llc-track="call_us">' + esc(CFG.phoneDisplay) + '</a></p>' +
         '</form>' +
       '</div>';
@@ -253,12 +272,16 @@
       btn.disabled = true; btn.classList.add('is-loading');
       postToFormspree(form).then(function (res) {
         if (res.ok) {
-          track('llc_callback_submit', { funeral_home: form.elements.funeral_home.value || '', zip: form.elements.zip.value || '' });
+          var placeName = form.elements.funeral_home.value || '';
+          var wasInquiry = form.elements.form_type.value === 'Memorial Restoration Inquiry';
+          track('llc_callback_submit', { funeral_home: placeName, zip: form.elements.zip.value || '', form: wasInquiry ? 'restoration_inquiry' : 'call_back' });
           container.innerHTML =
             '<div class="llc-success" role="status">' +
               '<div class="llc-success__icon">' + ICON.check + '</div>' +
               '<h3>Thank You</h3>' +
-              '<p>Your call back request was received. A member of the Lasting Legacy team will reach out to you soon.</p>' +
+              (wasInquiry && placeName
+                ? '<p>We received your inquiry. We will reach out to <strong>' + esc(placeName) + '</strong> about your loved one\'s memorial and call you soon.</p>'
+                : '<p>Your call back request was received. A member of the Lasting Legacy team will reach out to you soon.</p>') +
               '<a class="llc-btn llc-btn--navy" href="' + TEL + '" data-llc-track="call_us">' + ICON.phone + '<span>Need us now? Call ' + esc(CFG.phoneDisplay) + '</span></a>' +
             '</div>';
           var okBtn = container.querySelector('.llc-success .llc-btn');
@@ -279,11 +302,11 @@
   function locatorHTML(variant) {
     var id = nextId('zip');
     var head = variant === 'inline'
-      ? '<p class="llc-locator__kicker">Funeral Home Locator</p>' +
-        '<p class="llc-locator__sub">Enter your ZIP code to see funeral homes near you. Call them and ask about the Lasting Legacy Memorial Care Plan.</p>'
-      : '<p class="llc-locator__kicker">Funeral Home Locator</p>' +
-        '<h2 class="llc-locator__title">Find a Funeral Home Near You</h2>' +
-        '<p class="llc-locator__sub">Enter your ZIP code to find nearby funeral homes. Call them and ask about the Lasting Legacy Memorial Care Plan, or call us directly and we will help.</p>';
+      ? '<p class="llc-locator__kicker">Funeral Home and Cemetery Locator</p>' +
+        '<p class="llc-locator__sub">Enter your ZIP code to see funeral homes and cemeteries near you. Choose yours and send us an inquiry about restoring your loved one\'s memorial. We will reach out to them and to you.</p>'
+      : '<p class="llc-locator__kicker">Funeral Home and Cemetery Locator</p>' +
+        '<h2 class="llc-locator__title">Find Your Funeral Home or Cemetery</h2>' +
+        '<p class="llc-locator__sub">Enter your ZIP code to see funeral homes and cemeteries near you. Choose yours and send us an inquiry about memorial restoration, or call us and we will help.</p>';
     return '' +
       '<div class="llc-locator__panel">' + head +
         '<form class="llc-search" role="search" novalidate>' +
@@ -291,7 +314,7 @@
             '<label class="llc-sr" for="' + id + '">ZIP code</label>' +
             '<input class="llc-search__input" id="' + id + '" name="zip" type="text" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" autocomplete="postal-code" placeholder="Enter ZIP code">' +
           '</div>' +
-          '<button type="submit" class="llc-btn llc-btn--gold">' + ICON.search + '<span>Find Funeral Homes</span><span class="llc-spin" aria-hidden="true"></span></button>' +
+          '<button type="submit" class="llc-btn llc-btn--gold">' + ICON.search + '<span>Search</span><span class="llc-spin" aria-hidden="true"></span></button>' +
         '</form>' +
         '<div class="llc-msg" role="status" aria-live="polite"></div>' +
         '<div class="llc-callstrip">' +
@@ -305,26 +328,24 @@
       '</div>';
   }
 
-  function cardHTML(p, i, zip) {
-    var status = p.openNow === true ? '<span class="llc-badge llc-badge--open">Open now</span>'
-      : p.openNow === false ? '<span class="llc-badge llc-badge--closed">Closed now</span>' : '';
-    var rating = p.rating ? '<span>&#9733; ' + esc(p.rating.toFixed ? p.rating.toFixed(1) : p.rating) + (p.ratingCount ? ' (' + esc(p.ratingCount) + ')' : '') + '</span>' : '';
-    var meta = (status || rating) ? '<div class="llc-card__meta">' + status + rating + '</div>' : '';
-    var primary = p.phone
-      ? '<a class="llc-btn llc-btn--gold" href="' + esc(telHref(p.phone)) + '" data-llc-fh-call="' + i + '">' + ICON.phone + '<span>Call ' + esc(p.phone) + '</span></a>'
-      : (p.mapsUri ? '<a class="llc-btn llc-btn--gold" href="' + esc(p.mapsUri) + '" target="_blank" rel="noopener">' + ICON.pin + '<span>View on Google Maps</span></a>' : '');
-    var row2 = '';
+  function cardHTML(p, i) {
+    var kind = p.kind === 'cemetery' ? 'Cemetery' : 'Funeral home';
+    var bits = ['<span class="llc-badge llc-badge--kind">' + esc(p.kindLabel || kind) + '</span>'];
+    if (typeof p.distanceMiles === 'number') bits.push('<span>' + esc(p.distanceMiles < 1 ? 'Under 1' : p.distanceMiles.toFixed(1)) + ' mi away</span>');
+    if (p.rating) bits.push('<span>&#9733; ' + esc(p.rating.toFixed ? p.rating.toFixed(1) : p.rating) + (p.ratingCount ? ' (' + esc(p.ratingCount) + ')' : '') + '</span>');
+    var meta = '<div class="llc-card__meta">' + bits.join('') + '</div>';
+    var ask = '<button type="button" class="llc-btn llc-btn--gold" data-llc-fh-ask="' + i + '">' + ICON.chat + '<span>Send an Inquiry</span></button>';
+    var call = p.phone ? '<a class="llc-btn llc-btn--ghost llc-btn--sm" href="' + esc(telHref(p.phone)) + '" data-llc-fh-call="' + i + '">' + ICON.phone + '<span>Call</span></a>' : '';
     var dir = p.mapsUri ? '<a class="llc-btn llc-btn--ghost llc-btn--sm" href="' + esc(p.mapsUri) + '" target="_blank" rel="noopener">' + ICON.route + '<span>Directions</span></a>' : '';
-    var web = p.website ? '<a class="llc-btn llc-btn--ghost llc-btn--sm" href="' + esc(p.website) + '" target="_blank" rel="noopener nofollow">' + ICON.globe + '<span>Website</span></a>' : '';
-    if (dir || web) row2 = '<div class="llc-card__row2"' + ((dir && web) ? '' : ' style="grid-template-columns:1fr"') + '>' + dir + web + '</div>';
+    var row2 = (call || dir) ? '<div class="llc-card__row2"' + ((call && dir) ? '' : ' style="grid-template-columns:1fr"') + '>' + call + dir + '</div>' : '';
     return '' +
       '<article class="llc-card">' +
         '<div class="llc-card__top"><span class="llc-card__num">' + (i + 1) + '</span>' +
           '<h4 class="llc-card__name">' + esc(p.name) + '</h4></div>' +
         meta +
         (p.address ? '<p class="llc-card__addr">' + esc(p.address) + '</p>' : '') +
-        '<div class="llc-card__actions">' + primary + row2 + '</div>' +
-        '<a class="llc-card__ask" href="#request-call-back" data-llc-fh-ask="' + i + '">Have Lasting Legacy call me about this funeral home</a>' +
+        (p.phone ? '<p class="llc-card__phone">' + esc(p.phone) + '</p>' : '') +
+        '<div class="llc-card__actions">' + ask + row2 + '</div>' +
       '</article>';
   }
 
@@ -369,7 +390,9 @@
         var q = self.places[+ask.getAttribute('data-llc-fh-ask')];
         openCallback({
           funeralHome: q ? q.name : '', funeralHomePhone: q ? q.phone : '',
-          funeralHomeAddress: q ? q.address : '', zip: self.zip, source: 'locator_card'
+          funeralHomeAddress: q ? q.address : '', placeKind: q ? q.kind : '',
+          placeId: q ? q.id : '', placeMapsUri: q ? q.mapsUri : '',
+          zip: self.zip, source: 'locator_card'
         });
       }
     });
@@ -392,9 +415,9 @@
     this.zip = zip;
     store.set('llc_zip', zip);
     track('llc_zip_search', { zip: zip });
-    this.setMsg('Searching for funeral homes near ' + zip + '...', 'info');
+    this.setMsg('Looking for funeral homes and cemeteries near ' + zip + '...', 'info');
     this.btn.disabled = true; this.btn.classList.add('is-loading');
-    this.out.innerHTML = '';
+    this.out.innerHTML = '<div class="llc-loading" role="status"><span class="llc-spin" aria-hidden="true"></span><span>Searching near ' + esc(zip) + '</span></div>';
 
     return fetch(CFG.api + '?zip=' + encodeURIComponent(zip), { headers: { Accept: 'application/json' } })
       .then(function (r) {
@@ -405,9 +428,9 @@
         var d = res.data || {};
         if (!d.ok) {
           if (d.message) console.warn('[LLC locator]', d.code || res.status, d.message);
-          var userFacing = (d.code === 'invalid_zip' || res.status === 404) && d.message
+          var userFacing = d.code === 'invalid_zip' && d.message
             ? d.message
-            : 'We could not load funeral homes right now. Call us and we will connect you with a provider near ' + zip + '.';
+            : 'We could not load the list right now. Call us and we will help you find your funeral home or cemetery near ' + zip + '.';
           self.setMsg('', '');
           self.out.innerHTML = fallbackHTML(userFacing);
           return;
@@ -415,19 +438,19 @@
         self.places = d.results || [];
         self.setMsg('', '');
         if (!self.places.length) {
-          self.out.innerHTML = fallbackHTML('We did not find funeral homes near ' + zip + '. Call us and we will help you find a Memorial Care Plan provider.');
+          self.out.innerHTML = fallbackHTML('We did not find funeral homes or cemeteries near ' + zip + '. Please check the ZIP code, or call us and we will help.');
           return;
         }
         var where = d.location && d.location.formatted_address ? d.location.formatted_address : zip;
         self.out.innerHTML =
-          '<div class="llc-results-head"><div><h3>Funeral Homes Near ' + esc(zip) + '</h3>' +
-          '<p>' + self.places.length + ' found near ' + esc(where) + '. Call any of them and ask about the Lasting Legacy Memorial Care Plan.</p></div></div>' +
-          '<div class="llc-results">' + self.places.map(function (p, i) { return cardHTML(p, i, zip); }).join('') + '</div>';
+          '<div class="llc-results-head"><div><h3>Near ' + esc(zip) + '</h3>' +
+          '<p>' + self.places.length + ' funeral homes and cemeteries near ' + esc(where) + '. Choose yours and send an inquiry. We will reach out to them about your loved one\'s memorial.</p></div></div>' +
+          '<div class="llc-results">' + self.places.map(function (p, i) { return cardHTML(p, i); }).join('') + '</div>';
       })
       .catch(function (err) {
         console.warn('[LLC locator]', err);
         self.setMsg('', '');
-        self.out.innerHTML = fallbackHTML('We could not load funeral homes right now. Call us and we will connect you with a provider.');
+        self.out.innerHTML = fallbackHTML('We could not load the list right now. Call us and we will help you find your funeral home or cemetery.');
       })
       .then(function () { self.btn.disabled = false; self.btn.classList.remove('is-loading'); });
   };
@@ -453,7 +476,7 @@
           '<div class="llc-modal__body">' +
             '<div class="llc-view" data-view="locator"><div class="llc-modal-locator"></div></div>' +
             '<div class="llc-view" data-view="callback" hidden>' +
-              '<button type="button" class="llc-back" data-llc-view="locator">&larr; Back to funeral home search</button>' +
+              '<button type="button" class="llc-back" data-llc-view="locator">&larr; Back to search results</button>' +
               '<div class="llc-modal-callback"></div>' +
             '</div>' +
           '</div>' +
@@ -523,16 +546,16 @@
   function showToast(place, zip) {
     if (!toast) {
       toast = el('<div class="llc-root llc-toast" role="status" aria-live="polite"><p></p>' +
-        '<button type="button" class="llc-btn llc-btn--gold llc-btn--sm" data-llc-toast-cb>Request a Call Back</button>' +
+        '<button type="button" class="llc-btn llc-btn--gold llc-btn--sm" data-llc-toast-cb>Send an Inquiry</button>' +
         '<button type="button" class="llc-toast__x" aria-label="Dismiss">&times;</button></div>');
       document.body.appendChild(toast);
       toast.querySelector('.llc-toast__x').addEventListener('click', function () { toast.classList.remove('is-show'); });
     }
-    toast.querySelector('p').innerHTML = '<strong>Calling ' + esc(place.name) + '?</strong> Ask about the Lasting Legacy Memorial Care Plan. Want us to follow up too?';
+    toast.querySelector('p').innerHTML = '<strong>Calling ' + esc(place.name) + '?</strong> Ask them to call Lasting Legacy at ' + esc(CFG.phoneDisplay) + ' about restoring your loved one\'s memorial. Or send us an inquiry and we will reach out.';
     var b = toast.querySelector('[data-llc-toast-cb]');
     b.onclick = function () {
       toast.classList.remove('is-show');
-      openCallback({ funeralHome: place.name, funeralHomePhone: place.phone, funeralHomeAddress: place.address, zip: zip, source: 'after_funeral_home_call' });
+      openCallback({ funeralHome: place.name, funeralHomePhone: place.phone, funeralHomeAddress: place.address, placeKind: place.kind, placeId: place.id, placeMapsUri: place.mapsUri, zip: zip, source: 'locator_card' });
     };
     toast.classList.add('is-show');
     clearTimeout(toastTimer);
