@@ -17,6 +17,14 @@
       "destination": "/api/llc-funeral-homes"
     },
     {
+      "source": "/memorial/:token",
+      "destination": "https://llc-portal-api.vercel.app/api/share/:token"
+    },
+    {
+      "source": "/memorial/:token/:file",
+      "destination": "https://llc-portal-api.vercel.app/api/share/:token/:file"
+    },
+    {
       "source": "/app",
       "destination": "https://llc-portal-web.vercel.app/app"
     },
