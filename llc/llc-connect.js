@@ -32,7 +32,9 @@
     privacyUrl: '/privacy-policy/',
     showTopbar: true,
     showDock: true,
-    showBand: true
+    showBand: true,
+    // true: no ZIP lookup. Families send their inquiry straight to Lasting Legacy.
+    direct: true
   };
   var user = window.LLC_CONFIG || {};
   for (var k in user) { if (Object.prototype.hasOwnProperty.call(user, k)) CFG[k] = user[k]; }
@@ -354,10 +356,11 @@
     }
     return '' +
       '<div class="llc-cb llc-inq">' +
-        '<div class="llc-cb__fh llc-inq__place">' + ICON.pin + '<span>Inquiry for: <strong>' + name + '</strong>' +
-          (place.address ? '<br><small>' + esc(place.address) + '</small>' : '') + '</span></div>' +
+        (place.direct ? '' : '<div class="llc-cb__fh llc-inq__place">' + ICON.pin + '<span>Inquiry for: <strong>' + name + '</strong>' +
+          (place.address ? '<br><small>' + esc(place.address) + '</small>' : '') + '</span></div>') +
         '<h3 class="llc-cb__title">Ask About Memorial Restoration</h3>' +
-        '<p class="llc-cb__sub">Tell us a little about the memorial. We will coordinate with your ' + placeWord + ' and get back to you.</p>' +
+        '<p class="llc-cb__sub">' + (place.direct ? 'Tell us a little about the memorial and we will get back to you.'
+          : 'Tell us a little about the memorial. We will coordinate with your ' + placeWord + ' and get back to you.') + '</p>' +
         '<form class="llc-cb__form" novalidate>' +
           '<div class="llc-hp" aria-hidden="true"><label for="' + id + '-website">Website</label>' +
             '<input type="text" id="' + id + '-website" name="website" value="" tabindex="-1" autocomplete="off"></div>' +
@@ -367,12 +370,15 @@
             field('email', 'Email Address', 'type="email" autocomplete="email" inputmode="email"', true) +
             field('phone', 'Phone Number', 'type="tel" autocomplete="tel" inputmode="tel" placeholder="317-555-0123"', true) +
             field('nameOnMemorial', 'Name on the Memorial', 'type="text" placeholder="Optional"', false, true) +
+            (place.direct ? field('placeName', 'Cemetery or Memorial Park', 'type="text" maxlength="200" placeholder="Where the memorial is (optional)"', false, true) : '') +
             '<div class="llc-cb__full"><label class="llc-label" for="' + id + '-message">Message</label>' +
               '<textarea class="llc-input" id="' + id + '-message" name="message" rows="3" maxlength="2000" placeholder="Anything we should know about the memorial? (optional)" aria-describedby="' + id + '-message-err"></textarea>' +
               '<span class="llc-field-err" id="' + id + '-message-err" data-for="message"></span></div>' +
             '<div class="llc-cb__full"><label class="llc-check"><input type="checkbox" name="consent" value="yes" required aria-required="true" aria-describedby="' + id + '-consent-err ' + id + '-consent-note"> ' +
-              '<span>I agree that Lasting Legacy Cleaners may contact me and coordinate with ' + name + ' about this memorial. <em class="llc-req">*</em></span></label>' +
-              '<p class="llc-inq__note" id="' + id + '-consent-note">We keep your phone and email private. ' + name + ' will only see your name.</p>' +
+              '<span>' + (place.direct ? 'I agree that Lasting Legacy Cleaners may contact me about this memorial.'
+                : 'I agree that Lasting Legacy Cleaners may contact me and coordinate with ' + name + ' about this memorial.') + ' <em class="llc-req">*</em></span></label>' +
+              '<p class="llc-inq__note" id="' + id + '-consent-note">' + (place.direct ? 'We keep your phone and email private.'
+                : 'We keep your phone and email private. ' + name + ' will only see your name.') + '</p>' +
               '<span class="llc-field-err" id="' + id + '-consent-err" data-for="consent"></span></div>' +
           '</div>' +
           '<div class="llc-msg llc-msg--error" role="alert"></div>' +
@@ -461,7 +467,7 @@
       ['place_type', place.type],
       ['place_maps_url', place.mapsUri || ''],
       ['consent', v.consent ? 'yes' : 'no'],
-      ['source', 'website-locator'],
+      ['source', place.source || 'website-locator'],
       ['page_url', window.location.href]
     ];
     pairs.forEach(function (p) { fd.append(p[0], p[1] == null ? '' : p[1]); });
@@ -477,7 +483,8 @@
     return '<div class="llc-success" role="status">' +
       '<div class="llc-success__icon">' + ICON.check + '</div>' +
       '<h3>Inquiry Sent</h3>' +
-      '<p>Thank you. Your inquiry was sent to Lasting Legacy Cleaners. We will coordinate with <strong>' + esc(place.name) + '</strong> and be in touch soon.</p>' +
+      '<p>Thank you. Your inquiry was sent to Lasting Legacy Cleaners. ' + (place.direct ? 'We will be in touch soon.'
+        : 'We will coordinate with <strong>' + esc(place.name) + '</strong> and be in touch soon.') + '</p>' +
       '<a class="llc-btn llc-btn--navy" href="' + TEL + '" data-llc-track="call_us">' + ICON.phone + '<span>Questions? Call <span class="llc-nowrap">' + esc(CFG.phoneDisplay) + '</span></span></a>' +
     '</div>';
   }
@@ -520,11 +527,16 @@
       msg.textContent = '';
       var v = readInquiry(form);
       if (!validateInquiry(form, v)) { focusFirstInquiryErr(form); return; }
+      if (place.direct) {
+        var typed = form.elements.placeName ? form.elements.placeName.value.trim() : '';
+        place.name = typed || 'Not provided';
+        place.type = typed ? placeType(typed) : 'other';
+      }
 
       var body = {
         firstName: v.firstName, lastName: v.lastName, email: v.email, phone: v.phone,
         place: { name: place.name, placeId: place.placeId, address: place.address, phone: place.phone, type: place.type },
-        consent: true, source: 'website-locator', website: v.website
+        consent: true, source: place.source || 'website-locator', website: v.website
       };
       if (v.nameOnMemorial) body.nameOnMemorial = v.nameOnMemorial;
       if (v.message) body.message = v.message;
@@ -643,11 +655,24 @@
       '</div></div>';
   }
 
+  function directPlace(source) {
+    return { direct: true, name: '', placeId: '', address: '', phone: '', type: 'other', source: source || 'website-direct' };
+  }
+
   function Locator(root, variant) {
     this.root = root;
     this.variant = variant || 'inline';
     this.places = [];
     this.zip = '';
+    if (CFG.direct) {
+      // No ZIP lookup: the inquiry form sits right where the locator was.
+      root.classList.add('llc-root', 'llc-locator', 'llc-locator--' + this.variant, 'llc-locator--direct');
+      root.innerHTML = '<div class="llc-locator__panel"><div class="llc-direct"></div></div>';
+      this.input = { focus: function () { var n = root.querySelector('input[name="firstName"]'); if (n) n.focus(); }, value: '' };
+      this.search = function () {};
+      mountInquiry(root.querySelector('.llc-direct'), directPlace(root.getAttribute('data-llc-source')));
+      return;
+    }
     root.classList.add('llc-root', 'llc-locator', 'llc-locator--' + this.variant);
     root.innerHTML = locatorHTML(this.variant);
     this.form = root.querySelector('.llc-search');
@@ -811,6 +836,7 @@
   }
 
   function openLocator(zip) {
+    if (CFG.direct) { openInquiry(directPlace()); return; }
     openModal('locator');
     if (zip) modalLocator.search(zip);
     else setTimeout(function () { modalLocator.input.focus(); }, 30);
@@ -830,8 +856,8 @@
 
   // place: a locator result ({ name, id, address, phone, kind, mapsUri }) or a contract-shaped place.
   function openInquiry(place) {
-    var pl = placeFromResult(place);
-    if (!pl.name) { openCallback({ source: 'callback_button' }); return; }
+    var pl = place && place.direct ? place : placeFromResult(place);
+    if (!pl.name && !pl.direct) { openCallback({ source: 'callback_button' }); return; }
     openModal('callback');
     var box = modal.querySelector('.llc-modal-callback');
     mountInquiry(box, pl);
@@ -877,7 +903,7 @@
           '<div class="llc-topbar__msg"><strong>Memorial care questions?</strong> Talk to Lasting Legacy today.</div>' +
           '<div class="llc-topbar__actions">' +
             '<a class="llc-topbar__phone" href="' + TEL + '" data-llc-track="call_us">' + ICON.phone + '<span>' + esc(CFG.phoneDisplay) + '</span></a>' +
-            '<button type="button" class="llc-btn llc-btn--gold llc-btn--sm" data-llc-open="locator">' + ICON.pin + '<span>Find a Funeral Home</span></button>' +
+            '<button type="button" class="llc-btn llc-btn--gold llc-btn--sm" data-llc-open="locator">' + (CFG.direct ? ICON.chat + '<span>Send an Inquiry</span>' : ICON.pin + '<span>Find a Funeral Home</span>') + '</button>' +
           '</div>' +
         '</div>' +
       '</div>'
@@ -893,8 +919,9 @@
       '<div class="llc-root llc-dock" role="region" aria-label="Quick contact">' +
         '<a class="llc-btn llc-btn--gold llc-dock__call" href="' + TEL + '" data-llc-track="call_us" aria-label="Call Lasting Legacy at ' + esc(CFG.phoneDisplay) + '">' + ICON.phone +
           '<span class="llc-dock__d">Call ' + esc(CFG.phoneDisplay) + '</span><span class="llc-dock__m">Call Now<small>' + esc(CFG.phoneDisplay) + '</small></span></a>' +
-        '<button type="button" class="llc-btn llc-btn--navy" data-llc-open="locator">' + ICON.pin +
-          '<span class="llc-dock__d">Find a Funeral Home</span><span class="llc-dock__m">Find Funeral Home<small>Search by ZIP</small></span></button>' +
+        '<button type="button" class="llc-btn llc-btn--navy" data-llc-open="locator">' + (CFG.direct
+          ? ICON.chat + '<span class="llc-dock__d">Send an Inquiry</span><span class="llc-dock__m">Send Inquiry<small>We will follow up</small></span></button>'
+          : ICON.pin + '<span class="llc-dock__d">Find a Funeral Home</span><span class="llc-dock__m">Find Funeral Home<small>Search by ZIP</small></span></button>') +
       '</div>'
     );
     document.body.appendChild(dock);
