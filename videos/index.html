@@ -354,7 +354,8 @@ function copy(url, btn) {
 (function () {
   var content = document.getElementById('hub-content');
   var gate = document.getElementById('hub-gate'), req = document.getElementById('request-access');
-  function unlock() { gate.remove(); req.remove(); content.hidden = false; }
+  function unlock() { try { localStorage.removeItem('llc_return_to'); localStorage.removeItem('llc_return_to_at'); } catch (e) {} gate.remove(); req.remove(); content.hidden = false; }
+  document.addEventListener('click', function (e) { var l = e.target.closest && e.target.closest('#hub-gate-actions a[href^="/app"]'); if (!l) return; try { localStorage.setItem('llc_return_to', location.href); localStorage.setItem('llc_return_to_at', String(Date.now())); } catch (x) {} });
   function lock() {
     document.getElementById('hub-gate-checking').hidden = true;
     document.getElementById('hub-gate-actions').hidden = false;
@@ -365,7 +366,7 @@ function copy(url, btn) {
     return fetch(url, { headers: { Authorization: 'Bearer ' + token } }).then(function (r) { return r.ok; }, function () { return false; });
   }
   var t = null, a = null;
-  try { t = localStorage.getItem('token'); a = localStorage.getItem('adminToken'); localStorage.setItem('llc_return_to', location.href); } catch (e) {}
+  try { t = localStorage.getItem('token'); a = localStorage.getItem('adminToken'); } catch (e) {}
   Promise.all([ok('/api/partner/me', t), ok('/api/admin/me', a)]).then(function (r) { (r[0] || r[1]) ? unlock() : lock(); }, lock);
   var form = document.getElementById('hub-access-form');
   form.addEventListener('submit', function (e) {
