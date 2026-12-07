@@ -965,6 +965,21 @@
     else document.body.appendChild(band);
   }
 
+  // Direct mode: the main site collects nothing itself. Every form becomes a button to the landing page.
+  function replaceFormsWithButton() {
+    if (!(CFG.direct && CFG.directUrl)) return;
+    Array.prototype.forEach.call(document.querySelectorAll('form[data-llc-formspree], form.elementor-form'), function (form) {
+      if (form.closest('.llc-root')) return;
+      var box = el('<div class="llc-root llc-locator llc-locator--inline llc-locator--direct"><div class="llc-locator__panel">' +
+        '<p class="llc-locator__kicker">Memorial Cleaning and Restoration</p>' +
+        '<h2 class="llc-locator__title">Request Memorial Restoration</h2>' +
+        '<p class="llc-locator__sub">Tell us about the memorial and we will follow up with you personally.</p>' +
+        '<div class="llc-empty__actions"><a class="llc-btn llc-btn--gold" href="' + esc(CFG.directUrl) + '" data-llc-track="request_service">' + ICON.chat + '<span>' + esc(CFG.directLabel) + '</span></a>' +
+        '<a class="llc-btn llc-btn--ghost" href="' + TEL + '" data-llc-track="call_us">' + ICON.phone + '<span>Call ' + esc(CFG.phoneDisplay) + '</span></a></div></div></div>');
+      form.parentNode.replaceChild(box, form);
+    });
+  }
+
   function mountInlineLocators() {
     Array.prototype.forEach.call(document.querySelectorAll('[data-llc-locator]'), function (node) {
       if (node.__llc) return;
@@ -1032,6 +1047,7 @@
   function boot() {
     buildTopbar();
     buildBand();
+    replaceFormsWithButton();
     mountInlineLocators();
     buildDock();
     // If someone lands on /#funreal, focus the search box.
