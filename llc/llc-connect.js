@@ -34,7 +34,10 @@
     showDock: true,
     showBand: true,
     // true: no ZIP lookup. Families send their inquiry straight to Lasting Legacy.
-    direct: true
+    direct: true,
+    // Where the main site sends families. Empty on the landing page itself, which shows the form.
+    directUrl: '/gift/#inquire',
+    directLabel: 'Request Memorial Restoration'
   };
   var user = window.LLC_CONFIG || {};
   for (var k in user) { if (Object.prototype.hasOwnProperty.call(user, k)) CFG[k] = user[k]; }
@@ -670,6 +673,15 @@
       root.innerHTML = '<div class="llc-locator__panel"><div class="llc-direct"></div></div>';
       this.input = { focus: function () { var n = root.querySelector('input[name="firstName"]'); if (n) n.focus(); }, value: '' };
       this.search = function () {};
+      if (CFG.directUrl) {
+        root.querySelector('.llc-direct').innerHTML =
+          '<p class="llc-locator__kicker">Memorial Cleaning and Restoration</p>' +
+          '<h2 class="llc-locator__title">Honor Their Legacy</h2>' +
+          '<p class="llc-locator__sub">Tell us about the memorial and we will follow up with you personally.</p>' +
+          '<div class="llc-empty__actions"><a class="llc-btn llc-btn--gold" href="' + esc(CFG.directUrl) + '" data-llc-track="request_service">' + ICON.chat + '<span>' + esc(CFG.directLabel) + '</span></a>' +
+          '<a class="llc-btn llc-btn--ghost" href="' + TEL + '" data-llc-track="call_us">' + ICON.phone + '<span>Call ' + esc(CFG.phoneDisplay) + '</span></a></div>';
+        return;
+      }
       mountInquiry(root.querySelector('.llc-direct'), directPlace(root.getAttribute('data-llc-source')));
       return;
     }
@@ -836,6 +848,7 @@
   }
 
   function openLocator(zip) {
+    if (CFG.direct && CFG.directUrl) { window.location.href = CFG.directUrl; return; }
     if (CFG.direct) { openInquiry(directPlace()); return; }
     openModal('locator');
     if (zip) modalLocator.search(zip);
@@ -903,7 +916,7 @@
           '<div class="llc-topbar__msg"><strong>Memorial care questions?</strong> Talk to Lasting Legacy today.</div>' +
           '<div class="llc-topbar__actions">' +
             '<a class="llc-topbar__phone" href="' + TEL + '" data-llc-track="call_us">' + ICON.phone + '<span>' + esc(CFG.phoneDisplay) + '</span></a>' +
-            '<button type="button" class="llc-btn llc-btn--gold llc-btn--sm" data-llc-open="locator">' + (CFG.direct ? ICON.chat + '<span>Send an Inquiry</span>' : ICON.pin + '<span>Find a Funeral Home</span>') + '</button>' +
+            '<button type="button" class="llc-btn llc-btn--gold llc-btn--sm" data-llc-open="locator">' + (CFG.direct ? ICON.chat + '<span>' + esc(CFG.directLabel) + '</span>' : ICON.pin + '<span>Find a Funeral Home</span>') + '</button>' +
           '</div>' +
         '</div>' +
       '</div>'
@@ -920,7 +933,7 @@
         '<a class="llc-btn llc-btn--gold llc-dock__call" href="' + TEL + '" data-llc-track="call_us" aria-label="Call Lasting Legacy at ' + esc(CFG.phoneDisplay) + '">' + ICON.phone +
           '<span class="llc-dock__d">Call ' + esc(CFG.phoneDisplay) + '</span><span class="llc-dock__m">Call Now<small>' + esc(CFG.phoneDisplay) + '</small></span></a>' +
         '<button type="button" class="llc-btn llc-btn--navy" data-llc-open="locator">' + (CFG.direct
-          ? ICON.chat + '<span class="llc-dock__d">Send an Inquiry</span><span class="llc-dock__m">Send Inquiry<small>We will follow up</small></span></button>'
+          ? ICON.chat + '<span class="llc-dock__d">' + esc(CFG.directLabel) + '</span><span class="llc-dock__m">Request Service<small>We will follow up</small></span></button>'
           : ICON.pin + '<span class="llc-dock__d">Find a Funeral Home</span><span class="llc-dock__m">Find Funeral Home<small>Search by ZIP</small></span></button>') +
       '</div>'
     );
@@ -981,6 +994,7 @@
       }
       if (what === 'locator') {
         track('llc_find_funeral_home_click', { from: opener.closest('.llc-dock') ? 'dock' : opener.closest('.llc-topbar') ? 'topbar' : 'other' });
+        if (CFG.direct && CFG.directUrl) { window.location.href = CFG.directUrl; return; }
         if (findAction() === 'scroll' && !opener.closest('.llc-modal')) {
           var sec = document.getElementById('funreal');
           sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
