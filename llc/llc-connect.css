@@ -64,6 +64,7 @@
 .llc-topbar__inner { max-width: 1240px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .llc-topbar__msg { font-size: 15px; letter-spacing: .02em; color: #e9edf2; }
 .llc-topbar__msg strong { color: var(--llc-gold-2); font-weight: 600; }
+.llc-root a.llc-topbar__m { display: none; }
 .llc-topbar__actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .llc-root a.llc-topbar__phone { display: inline-flex; align-items: center; gap: 10px; color: var(--llc-gold-2) !important; text-decoration: none !important; font-weight: 800; font-size: 26px; letter-spacing: .02em; line-height: 1; }
 .llc-root a.llc-topbar__phone:hover { color: #fff !important; }
@@ -85,6 +86,8 @@ body.llc-has-dock .call-now-button { display: none !important; } /* our dock rep
   .llc-root.llc-dock .llc-btn small { display: block; font-size: 12px; font-weight: 600; letter-spacing: .02em; opacity: .85; text-transform: none; }
   .llc-topbar__inner { padding: 8px 14px; justify-content: center; text-align: center; }
   .llc-topbar__msg { display: none; }
+  .llc-root a.llc-topbar__m { display: block; width: 100%; color: #e9edf2 !important; text-decoration: none !important; font-size: 14px; line-height: 1.35; }
+  .llc-root a.llc-topbar__m strong { color: var(--llc-gold-2); font-weight: 700; }
   .llc-topbar__actions { width: 100%; justify-content: center; }
   .llc-root a.llc-topbar__phone { font-size: 22px; }
   .llc-root.llc-topbar .llc-btn { display: none; }

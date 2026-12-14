@@ -37,7 +37,7 @@
     direct: true,
     // Where the main site sends families. Empty on the landing page itself, which shows the form.
     directUrl: '/gift/#inquire',
-    directLabel: 'Request Memorial Restoration'
+    directLabel: 'Reserve a Spring 2027 Date'
   };
   var user = window.LLC_CONFIG || {};
   for (var k in user) { if (Object.prototype.hasOwnProperty.call(user, k)) CFG[k] = user[k]; }
@@ -913,7 +913,8 @@
     var bar = el(
       '<div class="llc-root llc-topbar" role="region" aria-label="Contact Lasting Legacy">' +
         '<div class="llc-topbar__inner">' +
-          '<div class="llc-topbar__msg"><strong>Memorial care questions?</strong> Talk to Lasting Legacy today.</div>' +
+          '<div class="llc-topbar__msg"><strong>Now scheduling spring 2027</strong> memorial cleanings and restorations.</div>' +
+          (CFG.directUrl ? '<a class="llc-topbar__m" href="' + esc(CFG.directUrl) + '" data-llc-track="request_service"><strong>Now booking spring 2027.</strong> Reserve a date &rsaquo;</a>' : '') +
           '<div class="llc-topbar__actions">' +
             '<a class="llc-topbar__phone" href="' + TEL + '" data-llc-track="call_us">' + ICON.phone + '<span>' + esc(CFG.phoneDisplay) + '</span></a>' +
             '<button type="button" class="llc-btn llc-btn--gold llc-btn--sm" data-llc-open="locator">' + (CFG.direct ? ICON.chat + '<span>' + esc(CFG.directLabel) + '</span>' : ICON.pin + '<span>Find a Funeral Home</span>') + '</button>' +
@@ -933,7 +934,7 @@
         '<a class="llc-btn llc-btn--gold llc-dock__call" href="' + TEL + '" data-llc-track="call_us" aria-label="Call Lasting Legacy at ' + esc(CFG.phoneDisplay) + '">' + ICON.phone +
           '<span class="llc-dock__d">Call ' + esc(CFG.phoneDisplay) + '</span><span class="llc-dock__m">Call Now<small>' + esc(CFG.phoneDisplay) + '</small></span></a>' +
         '<button type="button" class="llc-btn llc-btn--navy" data-llc-open="locator">' + (CFG.direct
-          ? ICON.chat + '<span class="llc-dock__d">' + esc(CFG.directLabel) + '</span><span class="llc-dock__m">Request Service<small>We will follow up</small></span></button>'
+          ? ICON.chat + '<span class="llc-dock__d">' + esc(CFG.directLabel) + '</span><span class="llc-dock__m">Spring 2027<small>Reserve a date</small></span></button>'
           : ICON.pin + '<span class="llc-dock__d">Find a Funeral Home</span><span class="llc-dock__m">Find Funeral Home<small>Search by ZIP</small></span></button>') +
       '</div>'
     );
@@ -971,9 +972,9 @@
     Array.prototype.forEach.call(document.querySelectorAll('form[data-llc-formspree], form.elementor-form'), function (form) {
       if (form.closest('.llc-root')) return;
       var box = el('<div class="llc-root llc-locator llc-locator--inline llc-locator--direct"><div class="llc-locator__panel">' +
-        '<p class="llc-locator__kicker">Memorial Cleaning and Restoration</p>' +
-        '<h2 class="llc-locator__title">Request Memorial Restoration</h2>' +
-        '<p class="llc-locator__sub">Tell us about the memorial and we will follow up with you personally.</p>' +
+        '<p class="llc-locator__kicker">Now Scheduling Spring 2027</p>' +
+        '<h2 class="llc-locator__title">Reserve a Spring 2027 Cleaning</h2>' +
+        '<p class="llc-locator__sub">Spring 2027 cleanings and memorial restorations are being scheduled now. Tell us about the memorial and we will follow up with you personally.</p>' +
         '<div class="llc-empty__actions"><a class="llc-btn llc-btn--gold" href="' + esc(CFG.directUrl) + '" data-llc-track="request_service">' + ICON.chat + '<span>' + esc(CFG.directLabel) + '</span></a>' +
         '<a class="llc-btn llc-btn--ghost" href="' + TEL + '" data-llc-track="call_us">' + ICON.phone + '<span>Call ' + esc(CFG.phoneDisplay) + '</span></a></div></div></div>');
       form.parentNode.replaceChild(box, form);
