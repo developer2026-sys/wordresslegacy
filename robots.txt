@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Disallow: /app/
+Disallow: /demo/
+Disallow: /api/
+Disallow: /demo-api/
+Disallow: /memorial/
+Disallow: /cart/
+Disallow: /checkout/
+Disallow: /my-account/
+
+Sitemap: https://www.lastinglegacycleaners.com/sitemap.xml
